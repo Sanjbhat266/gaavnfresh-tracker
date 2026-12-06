@@ -20,6 +20,7 @@
 <!-- v212: Fresh Curd = Chaach curd + Lassi curd, culture costed from milk (1 pouch = 500 L); inventory worked out from the Sheet so every device agrees -->
 <!-- v213: inventory / purchase / supplier-credit handlers added to the Apps Script; CM SMP and BM SMP as separate rates and stock items -->
 <!-- v214: CM Khoya and Std Khoya use CM SMP (rate and stock) -->
+<!-- v230: supervisor page wording matches the new flow; admin report of the supervisor's checking (Read Sheet tab) and an optional morning e-mail to the admin (run gfInstallDigest once in the script editor). Apps Script changed — redeploy. -->
 <!-- v229: no waiting for approval. A sheet a woman sends goes into the Sheet straight from her phone (the plant app runs this Tracker hidden, ?embed=1) and she sees her results at once; she can correct her own sheet later. If her phone could not save it, the supervisor page (?sup=1) or any Tracker left open with ?auto=1 saves it. Megha only checks: OK, or flag a mistake with a note for the woman to correct. One e-mail a day tells her sheets are in. Apps Script changed — redeploy. -->
 <!-- v228: the supervisor approves plant sheets. Open the Tracker with ?sup=1 for the supervisor page (pending list only). "Approve & save" loads that day from the Sheet, fills the sheet in, saves Milk and/or Production straight to the Sheet and marks it approved; "Send back" returns it to the woman with a note. An email goes to the supervisor when a sheet arrives (Setup: supervisor email). Apps Script changed — redeploy and allow e-mail. -->
 <!-- v227: a paneer weighing sheet on its own (ladi weights, no production rows) now fills each product's Yield; the plant app sends it against the previous day. Cleaning checklist ticks from the plant app are kept in a Plant_Cleaning tab (GF_PLANT_CLEAN / GF_PLANT_CLEAN_VERIFY / getPlantCleaning) and summarised in the Read Sheet tab — redeploy the script. -->
@@ -212,7 +213,7 @@ window.GF_SHARED_CFG = {
   url:'https://script.google.com/macros/s/AKfycbwfmnZRcvGf1VrtAeDyOjvnQtB7C-6l3Pdk7xQPUciLceHhPPpS5dbswpUjJ-jHFaCj7w/exec', urlOverrideKey:'gs_url',
   keys:['gf_vendor_rates_v180','rate_tables','v1_commission','std_rates','ingredient_rates','gf_ing_names',
         'gf_bm_thresh','gf_evap_pct','gf_skim_value','gf_sep_loss_pct','gf_fat_recovery','gf_mat_master',
-        'gf_last_sk','gf_reader_url','gf_reader_secret','sales_gs_url','gf_milk_payments','gf_pay_cycle','gf_supervisor_email','gf_supervisor_name','gf_sup_link'],
+        'gf_last_sk','gf_reader_url','gf_reader_secret','sales_gs_url','gf_milk_payments','gf_pay_cycle','gf_supervisor_email','gf_supervisor_name','gf_sup_link','gf_admin_email'],
   prefixes:[],
   /* v210: kept in step silently — a remembered value, not a setting anyone changed */
   quiet:['gf_last_sk'],
@@ -220,7 +221,7 @@ window.GF_SHARED_CFG = {
     ingredient_rates:'ingredient rates', gf_ing_names:'ingredient names', gf_bm_thresh:'BM thresholds', gf_evap_pct:'evaporation %',
     gf_skim_value:'skim value', gf_sep_loss_pct:'separation loss %', gf_fat_recovery:'fat recovery', gf_mat_master:'materials list',
     gf_last_sk:'last skim rate', gf_reader_url:'sheet reader link', gf_reader_secret:'sheet reader key', sales_gs_url:'Sales sheet link',
-    gf_milk_payments:'milk payments', gf_pay_cycle:'payment cycle', gf_supervisor_email:'supervisor alert email', gf_supervisor_name:'supervisor name', gf_sup_link:'supervisor page link'}
+    gf_milk_payments:'milk payments', gf_pay_cycle:'payment cycle', gf_supervisor_email:'supervisor alert email', gf_supervisor_name:'supervisor name', gf_sup_link:'supervisor page link', gf_admin_email:'admin report email'}
 };
 </script>
 <script>
@@ -465,7 +466,7 @@ window.GF_SHARED_CFG = {
   <div class="app-logo">GF</div>
   <div class="app-title">
     Gaavn Fresh
-    <span>PRODUCTION TRACKER v229</span>
+    <span>PRODUCTION TRACKER v230</span>
   </div>
   <div style="display:flex;flex-direction:column;align-items:flex-end;gap:2px;">
     <div style="font-family:DM Sans,system-ui,sans-serif;font-size:8px;color:rgba(255,255,255,0.4);letter-spacing:1px;text-transform:uppercase;">Entry Date</div>
@@ -2568,18 +2569,27 @@ window.GF_SHARED_CFG = {
 
   <!-- v228: supervisor page settings -->
   <div class="card" id="sup-card" style="display:none;">
-    <h3>👩‍💼 Supervisor — check and approve the plant's sheets</h3>
-    <p class="hint">Each sheet below was photographed and checked by the woman who wrote it. Open it, compare with the paper, correct any figure in the table, then <b>Approve &amp; save</b> — it goes straight into the Sheet and the women see their results. <b>Send back</b> returns it to her with your note.</p>
+    <h3>👩‍💼 Supervisor — check the plant's sheets</h3>
+    <p class="hint">Every sheet below is <b>already in the system</b> — the woman's phone saved it and she has her results. Your job is to check: <b>Open</b> it and compare with the paper. If it is right, press <b>✔ Checked — OK</b>. If a figure is wrong, press <b>⚑ Flag a mistake</b> and write what is wrong — she sees your note on her phone and corrects it herself. A sheet marked <b>not yet in the system</b> (her phone had no signal) is saved automatically while this page is open.</p>
     <label style="font-size:12px;">Your name <input type="text" id="sup-name" style="width:160px;" oninput="localStorage.setItem('gf_supervisor_name',this.value.trim())"></label>
-    <label style="font-size:12px;margin-left:10px;">E-mail me when a sheet arrives <input type="email" id="sup-email" style="width:220px;" placeholder="name@example.com" onchange="localStorage.setItem('gf_supervisor_email',this.value.trim())"></label>
+    <label style="font-size:12px;margin-left:10px;">E-mail me each day when sheets arrive <input type="email" id="sup-email" style="width:220px;" placeholder="name@example.com" onchange="localStorage.setItem('gf_supervisor_email',this.value.trim())"></label>
   </div>
   <!-- v226: sheets sent from the Marathi plant app -->
   <div class="card" id="pi-card">
     <h3>🏭 From the plant (Gaavn Plant app)</h3>
-    <p class="hint">Sheets the plant team photographed and checked in Marathi. Open one — it is shown below exactly like a sheet you read here, and you fill and submit as usual. Mark it done once filled.</p>
+    <p class="hint">Sheets the plant team sent from their phones. They go into the system on their own; the supervisor checks each one (OK, or flags a mistake for the woman to correct). Open one to see it exactly as read.</p>
     <button class="btn" onclick="piLoad()">↻ Check the inbox</button> <span id="pi-count" class="hint"></span>
-    <label style="display:inline-flex;align-items:center;gap:6px;margin-left:10px;font-size:12px;"><input type="checkbox" id="pi-all" onchange="piLoad()"> show done too</label>
+    <label style="display:inline-flex;align-items:center;gap:6px;margin-left:10px;font-size:12px;"><input type="checkbox" id="pi-all" onchange="piLoad()"> show checked ones too</label>
     <div id="pi-list" class="hint" style="margin-top:10px;"></div>
+  </div>
+
+  <!-- v230: admin — is the supervisor checking? -->
+  <div class="card" id="ar-card">
+    <h3>📊 Supervisor checking report</h3>
+    <p class="hint">For each day: sheets sent, how many the supervisor checked (OK or flagged), how many are still unchecked, and how long checking took. Cleaning: items ticked and how many QA verified.</p>
+    <button class="btn" onclick="arLoad()">↻ Last 14 days</button>
+    <label style="font-size:12px;margin-left:10px;">Morning e-mail of this report to <input type="email" id="ar-email" style="width:220px;" placeholder="you@example.com" onchange="localStorage.setItem('gf_admin_email',this.value.trim())"></label>
+    <div id="ar-list" class="hint" style="margin-top:10px;"></div>
   </div>
 
   <!-- v227: cleaning checklist ticked on the plant phones -->
@@ -9358,6 +9368,10 @@ function gfWriteSettings(ss, items, by){
 function gfHandleGet(ss, p){
   var a = p.action;
   if (a === 'gfAccessStatus') return gfJson({ ok: true, hasCode: gfHasCode() });
+  if (a === 'getPlantReport') {                  // v230: is the supervisor checking?
+    if (!gfAccessOK(p.code)) return gfJson({ ok: false, error: 'access' });
+    return gfJson({ ok: true, days: gfPlantReport(ss, String(p.from || '')) });
+  }
   if (a === 'getPlantCleaning') {                // v227: ticks since a date (default: last 40 days)
     if (!gfAccessOK(p.code)) return gfJson({ ok: false, error: 'access' });
     var from = String(p.from || '');
@@ -9493,6 +9507,65 @@ var GF_MAT_SHEETS = {
   Plant_Inbox:        ['id','date','by','sentAt','kind','status','doneAt','json','approvedBy','note','rev','savedBy','savedAt'],   // v226 · v228 · v229: approvedBy = who checked it, rev = her edit
   Plant_Cleaning:     ['id','period','date','itemId','by','at','status','verifiedBy','verifiedAt']   // v227: cleaning ticks
 };
+/* v230: per day — sheets sent / in the system / checked OK / flagged / unchecked, hours to check; cleaning ticks vs QA */
+function gfPlantReport(ss, from){
+  var days = {};
+  function day(d){ return days[d] = days[d] || { date: d, sent: 0, inSystem: 0, ok: 0, flagged: 0, unchecked: 0, notInSystem: 0, hrs: [], by: {}, checker: {}, clean: 0, cleanQA: 0 }; }
+  gfMatRows(ss, 'Plant_Inbox').forEach(function(o){
+    var d = gfMatDate(o.date || ''); if (!d || (from && d < from)) return;
+    var g = day(d), st = String(o.status || 'new');
+    g.sent++; if (o.by) g.by[o.by] = 1;
+    if (st === 'new') { g.notInSystem++; return; }
+    g.inSystem++;
+    if (st === 'verified' || st === 'done') g.ok++;
+    else if (st === 'flagged' || st === 'returned') g.flagged++;
+    else g.unchecked++;
+    if ((st === 'verified' || st === 'done' || st === 'flagged' || st === 'returned') && o.approvedBy) g.checker[o.approvedBy] = 1;
+    if ((st === 'verified' || st === 'flagged') && o.savedAt && o.doneAt) {
+      var h = (new Date(o.doneAt) - new Date(o.savedAt)) / 3600000; if (h >= 0 && h < 24 * 60) g.hrs.push(h);
+    }
+  });
+  gfMatRows(ss, 'Plant_Cleaning').forEach(function(o){
+    var d = gfMatDate(o.date || ''); if (!d || (from && d < from) || o.status !== 'done') return;
+    var g = day(d); g.clean++; if (o.verifiedBy) g.cleanQA++;
+  });
+  return Object.keys(days).sort().reverse().map(function(k){
+    var g = days[k], hs = g.hrs;
+    return { date: g.date, sent: g.sent, inSystem: g.inSystem, ok: g.ok, flagged: g.flagged, unchecked: g.unchecked, notInSystem: g.notInSystem,
+             avgHrs: hs.length ? Math.round(hs.reduce(function(a, b){ return a + b; }, 0) / hs.length * 10) / 10 : null,
+             senders: Object.keys(g.by), checkers: Object.keys(g.checker), clean: g.clean, cleanQA: g.cleanQA };
+  });
+}
+/* v230: morning e-mail to the admin (Settings: gf_admin_email). Run gfInstallDigest once to schedule it. */
+function gfAdminDigest(){
+  var ss = SpreadsheetApp.openById(SS_ID);
+  var S = gfReadSettings(ss).map, em = S.gf_admin_email && S.gf_admin_email.v;
+  if (!em) return 'no admin e-mail set';
+  var tz = 'Asia/Kolkata', now = new Date();
+  var y = Utilities.formatDate(new Date(now.getTime() - 86400000), tz, 'yyyy-MM-dd');
+  var from = Utilities.formatDate(new Date(now.getTime() - 14 * 86400000), tz, 'yyyy-MM-dd');
+  var rows = gfPlantReport(ss, from), yd = null, open = 0, oldest = '';
+  rows.forEach(function(r){ if (r.date === y) yd = r; if (r.unchecked + r.notInSystem > 0) { open += r.unchecked + r.notInSystem; oldest = r.date; } });
+  var sup = (S.gf_supervisor_name && S.gf_supervisor_name.v) || 'Supervisor';
+  var L = [];
+  L.push('Gaavn Plant — supervisor checking, ' + y);
+  if (yd) {
+    L.push('Sheets: ' + yd.sent + ' sent, ' + yd.inSystem + ' in the system' + (yd.notInSystem ? ', ' + yd.notInSystem + ' NOT yet in the system' : '') + '.');
+    L.push(sup + ' checked: ' + (yd.ok + yd.flagged) + ' of ' + yd.inSystem + ' (' + yd.ok + ' OK, ' + yd.flagged + ' flagged)' + (yd.unchecked ? ' — ' + yd.unchecked + ' NOT checked' : '') + '.');
+    if (yd.avgHrs != null) L.push('Average time to check: ' + yd.avgHrs + ' h.');
+    L.push('Cleaning: ' + yd.clean + ' items ticked, ' + yd.cleanQA + ' verified by QA.');
+  } else L.push('No plant sheets for that day.');
+  L.push('');
+  L.push(open ? 'Still unchecked over the last 14 days: ' + open + ' sheet(s), oldest from ' + oldest + '.' : 'Nothing left unchecked in the last 14 days.');
+  var link = S.gf_sup_link && S.gf_sup_link.v; if (link) L.push('Supervisor page: ' + link);
+  MailApp.sendEmail(String(em), 'Gaavn Plant: ' + (yd ? (yd.unchecked || yd.notInSystem ? '⚠ ' : '✓ ') + (yd.ok + yd.flagged) + '/' + yd.inSystem + ' checked' : 'no sheets') + ' — ' + y, L.join('\\n'));
+  return 'sent';
+}
+function gfInstallDigest(){
+  ScriptApp.getProjectTriggers().forEach(function(t){ if (t.getHandlerFunction() === 'gfAdminDigest') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('gfAdminDigest').timeBased().everyDays(1).atHour(8).inTimezone('Asia/Kolkata').create();
+  return 'scheduled for 8 AM every day';
+}
 /* v228: e-mail the supervisor when a plant sheet arrives (Settings: gf_supervisor_email) */
 function gfPlantAlert(ss, body){
   try {
@@ -13715,7 +13788,7 @@ function piSupInit(){
   if(PI_SUP){
     document.body.classList.add('gf-sup');
     var st=document.createElement('style');
-    st.textContent='body.gf-sup .tabs, body.gf-sup .section:not(#tab-read), body.gf-sup #rs-read-card, body.gf-sup #cl-card{display:none !important;} body.gf-sup #tab-read{display:block !important;} body.gf-sup #sup-card{display:block !important;}';
+    st.textContent='body.gf-sup .tabs, body.gf-sup .section:not(#tab-read), body.gf-sup #rs-read-card, body.gf-sup #cl-card, body.gf-sup #ar-card{display:none !important;} body.gf-sup #tab-read{display:block !important;} body.gf-sup #sup-card{display:block !important;}';
     document.head.appendChild(st);
     try{ showTab('read'); }catch(e){}
     var n=document.getElementById('sup-name'); if(n) n.value=localStorage.getItem('gf_supervisor_name')||'Megha';
@@ -13754,6 +13827,34 @@ function piEmbedInit(){
   }, 300);
 }
 setTimeout(piSupInit, 1200);
+
+/* ═══ v230: ADMIN REPORT — is the supervisor checking? ═════════════════ */
+async function arLoad(){
+  var box=document.getElementById('ar-list'); if(!box) return;
+  box.innerHTML='⏳ loading…';
+  var d0=new Date(); d0.setDate(d0.getDate()-14);
+  var from=d0.getFullYear()+'-'+('0'+(d0.getMonth()+1)).slice(-2)+'-'+('0'+d0.getDate()).slice(-2);
+  try{
+    var r=await fetch(piUrl()+'?action=getPlantReport&code='+encodeURIComponent(piCode())+'&from='+from+'&_t='+Date.now(),{cache:'no-store'});
+    var j=await r.json();
+    if(!j.ok){ box.innerHTML='<b style="color:#C62828;">'+(j.error==='access'?'Access code not accepted.':'Could not read: '+rsEsc(j.error||'?')+' (redeploy the v230 Apps Script?)')+'</b>'; return; }
+    var days=j.days||[];
+    if(!days.length){ box.innerHTML='No plant sheets in the last 14 days.'; return; }
+    var tot={sent:0,ins:0,ok:0,fl:0,un:0,ni:0};
+    days.forEach(function(g){ tot.sent+=g.sent; tot.ins+=g.inSystem; tot.ok+=g.ok; tot.fl+=g.flagged; tot.un+=g.unchecked; tot.ni+=g.notInSystem; });
+    var pct=tot.ins?Math.round((tot.ok+tot.fl)/tot.ins*100):0;
+    box.innerHTML='<div style="margin-bottom:6px;font-size:13px;"><b>'+pct+'%</b> of '+tot.ins+' sheets checked in 14 days ('+tot.ok+' OK, '+tot.fl+' flagged)'
+      +(tot.un?' · <b style="color:#C62828;">'+tot.un+' unchecked</b>':'')+(tot.ni?' · <b style="color:#C62828;">'+tot.ni+' not in the system</b>':'')+'</div>'
+      +'<table style="width:100%;border-collapse:collapse;font-size:12px;"><tr><th align="left">Date</th><th>Sent</th><th>Checked</th><th>Flagged</th><th>Unchecked</th><th>Hours to check</th><th>Cleaning (QA)</th><th align="left">Checked by</th></tr>'
+      + days.map(function(g){ var bad=g.unchecked||g.notInSystem;
+          return '<tr style="border-top:1px solid #E8DFC9;'+(bad?'background:#FFF3F0;':'')+'"><td>'+rsEsc(g.date)+'</td><td align="center">'+g.sent+(g.notInSystem?' <span style="color:#C62828;">('+g.notInSystem+' not in)</span>':'')+'</td>'
+            +'<td align="center">'+(g.ok+g.flagged)+' / '+g.inSystem+'</td><td align="center">'+g.flagged+'</td>'
+            +'<td align="center" style="color:'+(g.unchecked?'#C62828':'#2E7D32')+';font-weight:700;">'+g.unchecked+'</td>'
+            +'<td align="center">'+(g.avgHrs==null?'—':g.avgHrs)+'</td><td align="center">'+g.clean+' ('+g.cleanQA+')</td><td>'+rsEsc((g.checkers||[]).join(', '))+'</td></tr>'; }).join('')
+      + '</table>';
+  }catch(e){ box.innerHTML='<b style="color:#C62828;">Could not reach the Sheet — '+rsEsc(e.message)+'</b>'; }
+}
+setTimeout(function(){ var e=document.getElementById('ar-email'); if(e) e.value=localStorage.getItem('gf_admin_email')||''; }, 1500);
 </script>
 </body>
 </html><
