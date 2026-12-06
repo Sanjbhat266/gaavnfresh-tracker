@@ -20,6 +20,10 @@
 <!-- v212: Fresh Curd = Chaach curd + Lassi curd, culture costed from milk (1 pouch = 500 L); inventory worked out from the Sheet so every device agrees -->
 <!-- v213: inventory / purchase / supplier-credit handlers added to the Apps Script; CM SMP and BM SMP as separate rates and stock items -->
 <!-- v214: CM Khoya and Std Khoya use CM SMP (rate and stock) -->
+<!-- v229: no waiting for approval. A sheet a woman sends goes into the Sheet straight from her phone (the plant app runs this Tracker hidden, ?embed=1) and she sees her results at once; she can correct her own sheet later. If her phone could not save it, the supervisor page (?sup=1) or any Tracker left open with ?auto=1 saves it. Megha only checks: OK, or flag a mistake with a note for the woman to correct. One e-mail a day tells her sheets are in. Apps Script changed — redeploy. -->
+<!-- v228: the supervisor approves plant sheets. Open the Tracker with ?sup=1 for the supervisor page (pending list only). "Approve & save" loads that day from the Sheet, fills the sheet in, saves Milk and/or Production straight to the Sheet and marks it approved; "Send back" returns it to the woman with a note. An email goes to the supervisor when a sheet arrives (Setup: supervisor email). Apps Script changed — redeploy and allow e-mail. -->
+<!-- v227: a paneer weighing sheet on its own (ladi weights, no production rows) now fills each product's Yield; the plant app sends it against the previous day. Cleaning checklist ticks from the plant app are kept in a Plant_Cleaning tab (GF_PLANT_CLEAN / GF_PLANT_CLEAN_VERIFY / getPlantCleaning) and summarised in the Read Sheet tab — redeploy the script. -->
+<!-- v226: Plant inbox — sheets photographed and checked in the Marathi plant app (Gaavn Plant) arrive in the Read Sheet tab; open one to review and fill as usual. Apps Script: new Plant_Inbox tab (GF_PLANT_SHEET / GF_PLANT_DONE / getPlantInbox) — redeploy the script. -->
 <!-- v224: the Sheet is the source of truth — an opened day is compared with its Sheet row (differences listed, one tap loads the Sheet version); a product Save is marked "not submitted" until Submit All; days missing from the Sheet are flagged; lassi/chaach curd priced from Sheet batches when this device lacks them -->
 <!-- v223: the tracker no longer estimates revenue or GM — it is costing only (cost per unit). Real revenue and GM come from the Sales app on the Dashboard. Selling-rate boxes hidden; COGS_Daily keeps its columns but Revenue/GM/GM% are written blank. -->
 <!-- v222: fixed cost removed from COGS; sugar syrup costed on its sugar content (L of syrup); lassi yield % = packed vs theoretical; lassi default rate Rs 25/cup; warning when lassi/chaach curd has no batch rate -->
@@ -199,13 +203,16 @@ input[type=number],input[type=text],textarea{font-size:16px!important;} /* preve
 </head>
 <body>
 <script>
+/* v229: the plant app opens this Tracker hidden (?embed=1#gpcode=…) to save a woman's sheet */
+try{ (function(){ var m=(location.hash||'').match(/gpcode=([^&]+)/);
+  if(m && /[?&]embed=1/.test(location.search||'')){ localStorage.setItem('gf_access_code', decodeURIComponent(m[1])); history.replaceState(null,'',location.pathname+location.search); } })(); }catch(e){}
 /* v199: settings every device shares (see the note in the next script) */
 window.GF_SHARED_CFG = {
   app:'Tracker', title:'Production Tracker',
   url:'https://script.google.com/macros/s/AKfycbwfmnZRcvGf1VrtAeDyOjvnQtB7C-6l3Pdk7xQPUciLceHhPPpS5dbswpUjJ-jHFaCj7w/exec', urlOverrideKey:'gs_url',
   keys:['gf_vendor_rates_v180','rate_tables','v1_commission','std_rates','ingredient_rates','gf_ing_names',
         'gf_bm_thresh','gf_evap_pct','gf_skim_value','gf_sep_loss_pct','gf_fat_recovery','gf_mat_master',
-        'gf_last_sk','gf_reader_url','gf_reader_secret','sales_gs_url','gf_milk_payments','gf_pay_cycle'],
+        'gf_last_sk','gf_reader_url','gf_reader_secret','sales_gs_url','gf_milk_payments','gf_pay_cycle','gf_supervisor_email','gf_supervisor_name','gf_sup_link'],
   prefixes:[],
   /* v210: kept in step silently — a remembered value, not a setting anyone changed */
   quiet:['gf_last_sk'],
@@ -213,7 +220,7 @@ window.GF_SHARED_CFG = {
     ingredient_rates:'ingredient rates', gf_ing_names:'ingredient names', gf_bm_thresh:'BM thresholds', gf_evap_pct:'evaporation %',
     gf_skim_value:'skim value', gf_sep_loss_pct:'separation loss %', gf_fat_recovery:'fat recovery', gf_mat_master:'materials list',
     gf_last_sk:'last skim rate', gf_reader_url:'sheet reader link', gf_reader_secret:'sheet reader key', sales_gs_url:'Sales sheet link',
-    gf_milk_payments:'milk payments', gf_pay_cycle:'payment cycle'}
+    gf_milk_payments:'milk payments', gf_pay_cycle:'payment cycle', gf_supervisor_email:'supervisor alert email', gf_supervisor_name:'supervisor name', gf_sup_link:'supervisor page link'}
 };
 </script>
 <script>
@@ -458,7 +465,7 @@ window.GF_SHARED_CFG = {
   <div class="app-logo">GF</div>
   <div class="app-title">
     Gaavn Fresh
-    <span>PRODUCTION TRACKER v225</span>
+    <span>PRODUCTION TRACKER v229</span>
   </div>
   <div style="display:flex;flex-direction:column;align-items:flex-end;gap:2px;">
     <div style="font-family:DM Sans,system-ui,sans-serif;font-size:8px;color:rgba(255,255,255,0.4);letter-spacing:1px;text-transform:uppercase;">Entry Date</div>
@@ -2533,7 +2540,7 @@ window.GF_SHARED_CFG = {
      usual, so nothing new can write bad data to the Sheet.        -->
 <div class="section" id="tab-read">
 
-  <div class="card">
+  <div class="card" id="rs-read-card">
     <h3>📷 Read the plant's handwritten sheet</h3>
     <p class="hint">Photograph one sheet, straight on, whole page in frame, good light.
        The figures are read, shown for your check, and then written into the Milk and
@@ -2557,6 +2564,30 @@ window.GF_SHARED_CFG = {
       <span id="rs-size" class="hint"></span>
     </div>
     <div id="rs-status" class="hint" style="margin-top:8px;"></div>
+  </div>
+
+  <!-- v228: supervisor page settings -->
+  <div class="card" id="sup-card" style="display:none;">
+    <h3>👩‍💼 Supervisor — check and approve the plant's sheets</h3>
+    <p class="hint">Each sheet below was photographed and checked by the woman who wrote it. Open it, compare with the paper, correct any figure in the table, then <b>Approve &amp; save</b> — it goes straight into the Sheet and the women see their results. <b>Send back</b> returns it to her with your note.</p>
+    <label style="font-size:12px;">Your name <input type="text" id="sup-name" style="width:160px;" oninput="localStorage.setItem('gf_supervisor_name',this.value.trim())"></label>
+    <label style="font-size:12px;margin-left:10px;">E-mail me when a sheet arrives <input type="email" id="sup-email" style="width:220px;" placeholder="name@example.com" onchange="localStorage.setItem('gf_supervisor_email',this.value.trim())"></label>
+  </div>
+  <!-- v226: sheets sent from the Marathi plant app -->
+  <div class="card" id="pi-card">
+    <h3>🏭 From the plant (Gaavn Plant app)</h3>
+    <p class="hint">Sheets the plant team photographed and checked in Marathi. Open one — it is shown below exactly like a sheet you read here, and you fill and submit as usual. Mark it done once filled.</p>
+    <button class="btn" onclick="piLoad()">↻ Check the inbox</button> <span id="pi-count" class="hint"></span>
+    <label style="display:inline-flex;align-items:center;gap:6px;margin-left:10px;font-size:12px;"><input type="checkbox" id="pi-all" onchange="piLoad()"> show done too</label>
+    <div id="pi-list" class="hint" style="margin-top:10px;"></div>
+  </div>
+
+  <!-- v227: cleaning checklist ticked on the plant phones -->
+  <div class="card" id="cl-card">
+    <h3>🧽 Cleaning record (Gaavn Plant app)</h3>
+    <p class="hint">What the team ticked against the cleaning &amp; sanitising schedule, and whether QA has verified it.</p>
+    <button class="btn" onclick="clLoad()">↻ Show last 7 days</button>
+    <div id="cl-list" class="hint" style="margin-top:10px;"></div>
   </div>
 
   <div id="rs-out"></div>
@@ -9327,6 +9358,23 @@ function gfWriteSettings(ss, items, by){
 function gfHandleGet(ss, p){
   var a = p.action;
   if (a === 'gfAccessStatus') return gfJson({ ok: true, hasCode: gfHasCode() });
+  if (a === 'getPlantCleaning') {                // v227: ticks since a date (default: last 40 days)
+    if (!gfAccessOK(p.code)) return gfJson({ ok: false, error: 'access' });
+    var from = String(p.from || '');
+    var crows = gfMatRows(ss, 'Plant_Cleaning').map(gfMatClean).filter(function(o){ return !from || String(o.date) >= from; });
+    return gfJson({ ok: true, rows: crows.slice(-3000) });
+  }
+  if (a === 'getPlantInbox') {                    // v226 · v228: waiting ones oldest first; all=1 newest first; by= one sender; lite=1 no sheet data
+    if (!gfAccessOK(p.code)) return gfJson({ ok: false, error: 'access' });
+    var items = gfMatRows(ss, 'Plant_Inbox').map(gfMatClean).filter(function(o){
+      if (p.by && String(o.by) !== String(p.by)) return false;
+      if (p.id && String(o.id) !== String(p.id)) return false;
+      if (p.status) return String(p.status).split(',').indexOf(String(o.status || 'new')) >= 0;
+      return p.all === '1' || p.id || (o.status !== 'done' && o.status !== 'returned' && o.status !== 'verified'); });
+    items.sort(function(x, y){ var o = String(x.sentAt) < String(y.sentAt) ? -1 : 1; return p.all === '1' ? -o : o; });
+    items = items.slice(0, 60).map(function(o){ var d = null; if (p.lite !== '1') { try { d = JSON.parse(o.json); } catch (e) {} } o.data = d; delete o.json; return o; });
+    return gfJson({ ok: true, items: items });
+  }
   if (a === 'gfCheckAccess')  return gfJson({ ok: gfAccessOK(p.code), hasCode: gfHasCode() });
   if (a === 'gfGetSettings') {
     if (!gfAccessOK(p.code)) return gfJson({ ok: false, error: 'access' });
@@ -9344,6 +9392,81 @@ function gfHandlePost(ss, body){
     if (nc.length < 6) return gfJson({ ok: false, error: 'The access code must be at least 6 characters.' });
     if (gfHasCode() && !gfAccessOK(body.old)) return gfJson({ ok: false, error: 'The current access code is wrong.' });
     gfProps().setProperty('GF_ACCESS_HASH', gfHash(nc));
+    return gfJson({ ok: true });
+  }
+  if (body.type === 'GF_PLANT_SHEET') {          // v226: a sheet read and checked in the plant app
+    if (!gfAccessOK(body.code)) return gfJson({ ok: false, error: 'access' });
+    var pid = String(body.id || '');
+    if (!pid) return gfJson({ ok: false, error: 'no id' });
+    var pj = JSON.stringify(body.data || {});
+    if (pj.length > 45000) return gfJson({ ok: false, error: 'too big' });
+    var plk = LockService.getScriptLock(); plk.waitLock(20000);
+    try {
+      var had = null; gfMatRows(ss, 'Plant_Inbox').forEach(function(o){ if (o.id === pid) had = o; });
+      var rev = String(body.rev || '');
+      /* v229: the same send arriving twice changes nothing; a corrected version (new rev) replaces it and goes back to "new" */
+      if (had && (String(had.rev || '') === rev || (!rev && had.status !== 'new'))) return gfJson({ ok: true, id: pid, status: had.status });
+      gfMatPut(gfMatSheet(ss, 'Plant_Inbox'), 'Plant_Inbox', { id: pid, date: gfMatDate(body.date || ''), by: String(body.by || '').slice(0, 40),
+        sentAt: had ? had.sentAt : new Date().toISOString(), kind: String(body.kind || 'sheet'), status: 'new', doneAt: new Date().toISOString(), json: pj,
+        approvedBy: '', note: '', rev: rev, savedBy: '', savedAt: '' }, had ? had._row : null);
+    } finally { plk.releaseLock(); }
+    gfPlantAlert(ss, body);                            // v229: at most one e-mail a day
+    return gfJson({ ok: true, id: pid, status: 'new' });
+  }
+  if (body.type === 'GF_PLANT_CLEAN') {          // v227: cleaning items ticked (or unticked) on a phone
+    if (!gfAccessOK(body.code)) return gfJson({ ok: false, error: 'access' });
+    var items = (body.items || []).slice(0, 200);
+    var clk = LockService.getScriptLock(); clk.waitLock(20000);
+    try {
+      var have = {}; gfMatRows(ss, 'Plant_Cleaning').forEach(function(o){ have[o.id] = o; });
+      var csh = gfMatSheet(ss, 'Plant_Cleaning'), now = new Date().toISOString();
+      items.forEach(function(it){
+        var per = String(it.period || ''), iid = String(it.itemId || '');
+        if (!per || !iid) return;
+        var cid = per + '|' + iid, old = have[cid];
+        var row = { id: cid, period: per, date: gfMatDate(body.date || ''), itemId: iid, by: String(body.by || '').slice(0, 40),
+                    at: now, status: body.undo ? 'undone' : 'done', verifiedBy: '', verifiedAt: '' };
+        if (old) gfMatPut(csh, 'Plant_Cleaning', row, old._row);
+        else { gfMatPut(csh, 'Plant_Cleaning', row); have[cid] = row; }
+      });
+    } finally { clk.releaseLock(); }
+    return gfJson({ ok: true, n: items.length });
+  }
+  if (body.type === 'GF_PLANT_CLEAN_VERIFY') {   // v227: QA (Megha) confirms the day's ticks
+    if (!gfAccessOK(body.code)) return gfJson({ ok: false, error: 'access' });
+    var vlk = LockService.getScriptLock(); vlk.waitLock(20000);
+    var vn = 0;
+    try {
+      var vsh = gfMatSheet(ss, 'Plant_Cleaning'), vd = gfMatDate(body.date || ''), vnow = new Date().toISOString();
+      var pers = (body.periods || []).map(String);
+      gfMatRows(ss, 'Plant_Cleaning').forEach(function(o){
+        if (o.status !== 'done' || o.verifiedBy) return;
+        if (pers.length ? pers.indexOf(String(o.period)) < 0 : String(o.date) !== vd) return;
+        o.verifiedBy = String(body.by || '').slice(0, 40); o.verifiedAt = vnow;
+        gfMatPut(vsh, 'Plant_Cleaning', o, o._row); vn++;
+      });
+    } finally { vlk.releaseLock(); }
+    return gfJson({ ok: true, verified: vn });
+  }
+  if (body.type === 'GF_PLANT_DONE') {
+    if (!gfAccessOK(body.code)) return gfJson({ ok: false, error: 'access' });
+    var dlk = LockService.getScriptLock(); dlk.waitLock(20000);
+    try {
+      var hit = null; gfMatRows(ss, 'Plant_Inbox').forEach(function(o){ if (o.id === String(body.id)) hit = o; });
+      if (!hit) return gfJson({ ok: false, error: 'not found' });
+      var st = body.status || (body.undo ? 'new' : 'done');
+      /* v229: new = not in the system yet · saved = in the system · verified = checked OK · flagged = checked, mistake noted
+         (v228's done / returned still accepted) */
+      if (['new', 'saved', 'verified', 'flagged', 'done', 'returned'].indexOf(st) < 0) return gfJson({ ok: false, error: 'bad status' });
+      if (body.rev && hit.rev && String(body.rev) !== String(hit.rev) && st === 'saved') return gfJson({ ok: true, stale: true });   // an older version finished saving after a newer one arrived
+      var nowIso = new Date().toISOString();
+      hit.status = st; hit.doneAt = nowIso;
+      if (st === 'saved') { hit.savedBy = String(body.savedBy || body.approvedBy || '').slice(0, 40); hit.savedAt = nowIso; }
+      if (st === 'new') { hit.approvedBy = ''; hit.note = ''; }
+      if (st === 'verified' || st === 'done' || st === 'flagged' || st === 'returned') hit.approvedBy = String(body.approvedBy || '').slice(0, 40);
+      hit.note = (st === 'flagged' || st === 'returned') ? String(body.note || '').slice(0, 300) : (st === 'new' ? '' : hit.note && (st === 'saved') ? hit.note : '');
+      gfMatPut(gfMatSheet(ss, 'Plant_Inbox'), 'Plant_Inbox', hit, hit._row);
+    } finally { dlk.releaseLock(); }
     return gfJson({ ok: true });
   }
   if (body.type === 'GF_SETTINGS_SET') {
@@ -9366,14 +9489,32 @@ var GF_MAT_SHEETS = {
   Material_Purchases: ['id','date','itemId','itemName','qty','unit','rate','amount','supplier','notes','source','billId','grossAmount','updatedAt'],
   Stock_Counts:       ['id','date','itemId','itemName','qty','unit','systemQty','note','at'],
   Purchase_Bills:     ['id','date','party','category','gross','gst','net','paidAtEntry','notes','updatedAt'],
-  Material_Payments:  ['id','date','party','amount','method','ref','at']
+  Material_Payments:  ['id','date','party','amount','method','ref','at'],
+  Plant_Inbox:        ['id','date','by','sentAt','kind','status','doneAt','json','approvedBy','note','rev','savedBy','savedAt'],   // v226 · v228 · v229: approvedBy = who checked it, rev = her edit
+  Plant_Cleaning:     ['id','period','date','itemId','by','at','status','verifiedBy','verifiedAt']   // v227: cleaning ticks
 };
+/* v228: e-mail the supervisor when a plant sheet arrives (Settings: gf_supervisor_email) */
+function gfPlantAlert(ss, body){
+  try {
+    var S = gfReadSettings(ss).map, em = S.gf_supervisor_email && S.gf_supervisor_email.v;
+    if (!em) return;
+    var today = Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd'), P = PropertiesService.getScriptProperties();
+    if (P.getProperty('GF_SUP_MAIL_DAY') === today) return;          // v229: one reminder a day, not one per sheet
+    P.setProperty('GF_SUP_MAIL_DAY', today);
+    var link = (S.gf_sup_link && S.gf_sup_link.v) || '';
+    var what = body.kind === 'yield' ? 'paneer weighing sheet (production of ' + (body.date || '?') + ')' : 'sheet for ' + (body.date || '?');
+    MailApp.sendEmail(String(em), 'Gaavn Plant: sheets for today are coming in',
+      (body.by || 'Someone') + ' sent a ' + what + ' from the Gaavn Plant app. It is already in the system.\\n\\nPlease check the sheets for today and mark each one OK, or flag a mistake' + (link ? ': ' + link : ' on the Tracker supervisor page (add ?sup=1 to the Tracker link).'));
+  } catch (e) {}
+}
 function gfMatSheet(ss, name){
   var h = GF_MAT_SHEETS[name], sh = ss.getSheetByName(name);
   if (!sh) {
     sh = ss.insertSheet(name);
     sh.getRange(1, 1, 1, h.length).setValues([h]);
     sh.setFrozenRows(1);
+  } else if (name.indexOf('Plant_') === 0 && sh.getLastColumn() < h.length) {
+    sh.getRange(1, 1, 1, h.length).setValues([h]);     // v228: new columns added to a plant tab
   }
   return sh;
 }
@@ -13185,6 +13326,14 @@ function rsPlan(d){
     else if(o.ladi_count!=null) warn.push(L+': '+o.ladi_count+' ladis counted, but no weights on this photo — read the ladi weight sheet too, or type the kg yourself');
   });
 
+  /* v227: a paneer weighing sheet on its own (no production rows for that
+     product) still gives that product's Yield for the day it was made. */
+  Object.keys(yieldByPrefix).forEach(function(pre){
+    if(_yDone[pre]) return;
+    _yDone[pre]=1;
+    plan.push([pre+'_yield', +yieldByPrefix[pre].toFixed(3), (RS_LABEL[pre]||pre)+' — YIELD (kg, from the ladi weights)']);
+  });
+
   return {plan:rsMergeBatches(plan, warn), warn:warn};
 }
 /* v209: two or three batches of the same product on one sheet each produced
@@ -13369,6 +13518,242 @@ async function rsFill(){
   m.innerHTML=h;
 }
 
+
+/* ═══ v226: PLANT INBOX ══════════════════════════════════════════════
+   The Marathi plant app (Gaavn Plant) reads the handwritten sheet with the
+   same reader, lets the woman who wrote it check the figures, and sends the
+   result to the Plant_Inbox tab. Nothing is written to Milk / COGS from
+   there: opening an item here runs it through rsRender, the same review
+   screen as a sheet photographed in this tab, and you fill and submit. */
+var PI_ITEMS = [];
+function piUrl(){ return (window.STATE && STATE.gsUrl) || localStorage.getItem('gs_url') || (window.GF_SHARED_CFG||{}).url || ''; }
+function piCode(){ return localStorage.getItem('gf_access_code') || ''; }
+async function piLoad(){
+  var box = document.getElementById('pi-list'); if(!box) return;
+  box.innerHTML = '⏳ checking…';
+  try{
+    var all = (document.getElementById('pi-all')||{}).checked ? '&all=1' : '';
+    var r = await fetch(piUrl()+'?action=getPlantInbox&code='+encodeURIComponent(piCode())+all+'&_t='+Date.now(), {cache:'no-store'});
+    var j = await r.json();
+    if(!j.ok){ box.innerHTML = '<b style="color:#C62828;">'+(j.error==='access'?'Access code not accepted — reopen the app and enter it.':'Could not read the inbox: '+rsEsc(j.error||'?')+' (has the Apps Script been redeployed with v226?)')+'</b>'; return; }
+    PI_ITEMS = j.items || [];
+    var _pc=document.getElementById('pi-count'); if(_pc) _pc.textContent = PI_ITEMS.filter(function(x){return x.status==='saved'||x.status==='flagged';}).length+' to check · '+PI_ITEMS.filter(function(x){return x.status==='new'||!x.status;}).length+' not yet in the system';
+    if(!PI_ITEMS.length){ box.innerHTML = 'Nothing waiting from the plant.'; return; }
+    box.innerHTML = PI_ITEMS.map(function(it, ix){
+      var d = it.data || {}, np = (d.products||[]).length, nm = (d.milk_received||[]).length;
+      return '<div style="border:1.5px solid #E8DFC9;border-radius:8px;padding:8px 10px;margin:6px 0;background:'+(it.status==='done'?'#F1F8E9':'#fff')+';">'
+        + (it.kind==='yield'?'⚖ <b>Paneer weighing sheet</b> → production of ':'')
+        + '<b>'+rsEsc(it.date||'no date')+'</b> · sent by '+rsEsc(it.by||'?')+' · '+rsEsc(String(it.sentAt||'').slice(0,16).replace('T',' '))
+        + '<br><span class="hint">'+(it.kind==='yield'?((d.ladi_weights||[]).length+' product(s) weighed'):(nm+' milk lot(s), '+np+' product batch(es)'))
+        + ' · <b>'+piStLabel(it)+'</b>'+((it.status==='flagged'||it.status==='returned')&&it.note?': '+rsEsc(it.note):'')+'</span><br>'
+        + '<button class="btn" style="padding:6px 12px;font-size:12px;margin-top:6px;" onclick="piOpen('+ix+')">Open</button> '
+        + (it.status==='new' || !it.status
+            ? '<button class="btn" style="padding:6px 12px;font-size:12px;margin-top:6px;background:#2E7D32;" onclick="piApprove('+ix+')">⬆ Save to the system now</button> '
+            : '')
+        + (it.status==='saved' || it.status==='flagged' || it.status==='returned'
+            ? '<button class="btn" style="padding:6px 12px;font-size:12px;margin-top:6px;background:#2E7D32;" onclick="piVerify('+ix+')">✔ Checked — OK</button> '
+              + '<button class="btn secondary" style="padding:6px 12px;font-size:12px;margin-top:6px;" onclick="piReturn('+ix+')">⚑ Flag a mistake</button>'
+            : '')
+        + '<div id="pi-msg-'+ix+'" class="hint" style="margin-top:6px;"></div></div>';
+    }).join('');
+  }catch(e){ box.innerHTML = '<b style="color:#C62828;">Could not reach the Sheet — '+rsEsc(e.message)+'</b>'; }
+}
+function piOpen(ix){
+  var it = PI_ITEMS[ix]; if(!it || !it.data) return;
+  RS_DATA = it.data;
+  document.getElementById('rs-status').textContent = 'from the plant app — sent by '+(it.by||'?')+', checked on the phone';
+  rsRender(it.data);
+  var o = document.getElementById('rs-out'); if(o && o.scrollIntoView) o.scrollIntoView({behavior:'smooth'});
+}
+async function piDone(ix, undo){
+  var it = PI_ITEMS[ix]; if(!it) return;
+  try{
+    var r = await fetch(piUrl(), {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'},
+      body: JSON.stringify({type:'GF_PLANT_DONE', code:piCode(), id:it.id, undo:!!undo, approvedBy:supName()})});
+    var j = await r.json();
+    if(!j.ok){ alert('Not changed: '+(j.error||'?')); return; }
+  }catch(e){ alert('Could not reach the Sheet — '+e.message); return; }
+  piLoad();
+}
+
+/* ═══ v227: CLEANING RECORD ══════════════════════════════════════════
+   Daily items are stored per day (period D<date>), weekly ones per week
+   (W<monday>) and monthly ones per month (M<yyyy-mm>). Counts only: the
+   item list itself lives in the plant app. */
+async function clLoad(){
+  var box=document.getElementById('cl-list'); if(!box) return;
+  box.innerHTML='⏳ loading…';
+  var d0=new Date(); d0.setDate(d0.getDate()-7);
+  var from=d0.getFullYear()+'-'+('0'+(d0.getMonth()+1)).slice(-2)+'-'+('0'+d0.getDate()).slice(-2);
+  try{
+    var r=await fetch(piUrl()+'?action=getPlantCleaning&code='+encodeURIComponent(piCode())+'&from='+from+'&_t='+Date.now(),{cache:'no-store'});
+    var j=await r.json();
+    if(!j.ok){ box.innerHTML='<b style="color:#C62828;">'+(j.error==='access'?'Access code not accepted.':'Could not read: '+rsEsc(j.error||'?')+' (redeploy the v227 Apps Script?)')+'</b>'; return; }
+    var by={};
+    (j.rows||[]).forEach(function(o){ if(o.status!=='done') return;
+      var k=String(o.date||''); var g=by[k]=by[k]||{d:0,w:0,m:0,ver:0,who:{}};
+      var t=String(o.period||'').charAt(0); if(t==='D') g.d++; else if(t==='W') g.w++; else g.m++;
+      if(o.verifiedBy) g.ver++; if(o.by) g.who[o.by]=1; });
+    var days=Object.keys(by).sort().reverse();
+    if(!days.length){ box.innerHTML='Nothing ticked in the last 7 days.'; return; }
+    box.innerHTML='<table style="width:100%;border-collapse:collapse;font-size:13px;"><tr><th align="left">Date</th><th>Daily</th><th>Weekly</th><th>Monthly</th><th>QA verified</th><th align="left">Ticked by</th></tr>'
+      + days.map(function(k){ var g=by[k], tot=g.d+g.w+g.m;
+          return '<tr style="border-top:1px solid #E8DFC9;"><td>'+rsEsc(k)+'</td><td align="center">'+g.d+'</td><td align="center">'+g.w+'</td><td align="center">'+g.m+'</td>'
+            +'<td align="center" style="color:'+(g.ver>=tot?'#2E7D32':'#C8830A')+';">'+g.ver+' / '+tot+'</td><td>'+rsEsc(Object.keys(g.who).join(', '))+'</td></tr>'; }).join('')
+      + '</table>';
+  }catch(e){ box.innerHTML='<b style="color:#C62828;">Could not reach the Sheet — '+rsEsc(e.message)+'</b>'; }
+}
+
+/* ═══ v228 · v229: PLANT SHEETS INTO THE SYSTEM, SUPERVISOR CHECKS ═══════
+   piCommit(item) puts one plant sheet into the Sheet:
+     1. works out the sheet's date the same way the review screen does;
+     2. loads that day from the Sheet onto this device (the Sheet is the source
+        of truth — nothing typed earlier on this device is used);
+     3. fills the sheet's figures in (rsFill, as if typed);
+     4. saves Milk if the sheet had milk, Production if it had products or
+        yields — the normal saves, sent as POSTs that must come back "ok";
+     5. marks it "saved".
+   It runs on the woman's phone right after she sends (the plant app opens
+   this Tracker hidden, ?embed=1), and as a fallback on the supervisor page
+   (?sup=1) or on any Tracker left open with ?auto=1.
+   Megha then only checks: OK (verified) or flag a mistake with a note. */
+var PI_SUP  = /[?&#]sup=1/.test((location.search||'')+(location.hash||''));
+var PI_AUTO = /[?&]auto=1/.test(location.search||'');
+var PI_EMBED= /[?&]embed=1/.test(location.search||'');
+var _piBusy = false;
+function supName(){ return localStorage.getItem('gf_supervisor_name') || 'Megha'; }
+function piMsg(ix,h){ var m=document.getElementById('pi-msg-'+ix); if(m) m.innerHTML=h; }
+function piStLabel(it){ var s=it.status||'new';
+  return s==='new'?'🕓 not yet in the system':s==='saved'?'✅ in the system — to check':s==='verified'||s==='done'?'✔ checked OK'+(it.approvedBy?' ('+rsEsc(it.approvedBy)+')':''):(s==='flagged'||s==='returned')?'⚑ mistake flagged — waiting for her correction':s; }
+async function piMark(it, status, note, extra){
+  var body={type:'GF_PLANT_DONE', code:piCode(), id:it.id, status:status, approvedBy:supName(), note:note||'', rev:it.rev||''};
+  if(extra) Object.keys(extra).forEach(function(k){ body[k]=extra[k]; });
+  var r = await fetch(piUrl(), {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify(body)});
+  var j = await r.json(); if(!j.ok) throw new Error(j.error||'not saved');
+}
+async function piCommit(it, say){
+  say = say || function(){};
+  if(!it || !it.data) throw new Error('no sheet data');
+  if(!isOnline()) throw new Error('no internet');
+  if(_piBusy) throw new Error('busy with another sheet — try again in a moment');
+  _piBusy = true;
+  try{
+    say('⏳ 1/4 reading the day from the Sheet…');
+    RS_DATA = it.data; rsRender(it.data);
+    var iso = (document.getElementById('rs-date')||{}).value || '';
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(iso)) throw new Error('the sheet has no date');
+    var sh = await gfFetchSheetDay(iso);
+    if(!sh) throw new Error('could not read '+iso+' from the Sheet');
+    var K=_gfK(iso);
+    if(sh.prod) localStorage.setItem('prod_'+K, JSON.stringify(sh.prod)); else localStorage.removeItem('prod_'+K);
+    if(sh.milk) localStorage.setItem('milk_'+K, JSON.stringify(sh.milk)); else localStorage.removeItem('milk_'+K);
+    localStorage.removeItem('draft_prod_'+K); localStorage.removeItem('draft_milk_'+K); gfUnsubSet(iso,false);
+    var dp=document.getElementById('entry-date'); dp.value=iso; try{ onDateChange(iso); }catch(e){}
+    await new Promise(function(r){ setTimeout(r,450); });
+    say('⏳ 2/4 filling in…');
+    await rsFill();
+    var plan = window.RS_PLAN || [];
+    var hasMilk = plan.some(function(r){ return /^v[1-4]/.test(r[0]); });
+    var hasProd = plan.some(function(r){ return !/^v[1-4]/.test(r[0]); });
+    if(!hasMilk && !hasProd) throw new Error('nothing to save in this sheet');
+    var q0 = getSyncQueue().length;
+    say('⏳ 3/4 saving to the Sheet…');
+    var _x = window.xhrGet, _c = window.sendChunked;
+    var _confirmed = async function(body){
+      var r = await fetch(STATE.gsUrl, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:body});
+      var j = await r.json(); if(!j || j.status!=='ok') throw new Error((j&&j.msg)||'the Sheet did not confirm');
+    };
+    window.xhrGet = function(u){ return _confirmed(decodeURIComponent(String(u).split('?payload=')[1]||'')); };
+    window.sendChunked = function(u, type, data){ return _confirmed(JSON.stringify({type:type, data:data})); };
+    try{
+      if(hasMilk) await saveMilk();
+      STATE.todayMilk = gatherMilkData();
+      if(hasProd) await saveProducts();
+    } finally { window.xhrGet = _x; window.sendChunked = _c; }
+    if(getSyncQueue().length > q0){
+      /* do not leave it for a blind retry: the plant app / supervisor page will commit the whole sheet again */
+      try{ var q=getSyncQueue(); setSyncQueue(q.slice(0,q0)); updateNetIndicator(); }catch(e){}
+      throw new Error('the Sheet could not be reached');
+    }
+    say('⏳ 4/4 marking it saved…');
+    await piMark(it,'saved','',{savedBy: PI_EMBED ? (it.by||'phone') : supName()});
+    return {iso:iso, milk:hasMilk, prod:hasProd};
+  } finally { _piBusy=false; }
+}
+async function piApprove(ix){
+  var it = PI_ITEMS[ix]; if(!it) return;
+  try{ var r=await piCommit(it, function(h){ piMsg(ix,h); });
+       piMsg(ix,'<b style="color:#2E7D32;">✓ In the system for '+r.iso+(r.milk?' (milk':' (')+(r.milk&&r.prod?' + ':'')+(r.prod?'production':'')+').</b>');
+       setTimeout(piLoad, 1200); }
+  catch(e){ piMsg(ix,'<b style="color:#C62828;">Not saved: '+rsEsc(e.message||String(e))+'</b>'); }
+}
+async function piVerify(ix){
+  var it = PI_ITEMS[ix]; if(!it) return;
+  try{ await piMark(it,'verified'); piMsg(ix,'✔ checked'); setTimeout(piLoad,600); }
+  catch(e){ piMsg(ix,'<b style="color:#C62828;">Not marked: '+rsEsc(e.message)+'</b>'); }
+}
+async function piReturn(ix){
+  var it = PI_ITEMS[ix]; if(!it) return;
+  var note = prompt('What is wrong? She will see this on her phone and correct it. (The figures stay in the system until she does.)','');
+  if(note===null) return;
+  try{ await piMark(it,'flagged',note); piMsg(ix,'⚑ flagged'); setTimeout(piLoad,800); }
+  catch(e){ piMsg(ix,'<b style="color:#C62828;">Not flagged: '+rsEsc(e.message)+'</b>'); }
+}
+/* save every sheet that is not yet in the system, oldest first */
+async function piAutoCommit(){
+  if(_piBusy || !isOnline()) return;
+  try{
+    var r = await fetch(piUrl()+'?action=getPlantInbox&code='+encodeURIComponent(piCode())+'&status=new&_t='+Date.now(), {cache:'no-store'});
+    var j = await r.json(); if(!j.ok) return;
+    for(var i=0;i<(j.items||[]).length;i++){ try{ await piCommit(j.items[i]); }catch(e){ console.warn('auto-commit', j.items[i].id, e.message); } }
+    if((j.items||[]).length) piLoad();
+  }catch(e){}
+}
+function piSupInit(){
+  if(PI_EMBED){ piEmbedInit(); return; }
+  if(!PI_SUP && !PI_AUTO) return;
+  if(PI_SUP){
+    document.body.classList.add('gf-sup');
+    var st=document.createElement('style');
+    st.textContent='body.gf-sup .tabs, body.gf-sup .section:not(#tab-read), body.gf-sup #rs-read-card, body.gf-sup #cl-card{display:none !important;} body.gf-sup #tab-read{display:block !important;} body.gf-sup #sup-card{display:block !important;}';
+    document.head.appendChild(st);
+    try{ showTab('read'); }catch(e){}
+    var n=document.getElementById('sup-name'); if(n) n.value=localStorage.getItem('gf_supervisor_name')||'Megha';
+    var em=document.getElementById('sup-email'); if(em) em.value=localStorage.getItem('gf_supervisor_email')||'';
+    try{ var link=location.origin+location.pathname+'?sup=1'; if(/^https?:/.test(link) && localStorage.getItem('gf_sup_link')!==link) localStorage.setItem('gf_sup_link',link); }catch(e){}
+  }
+  piLoad(); piAutoCommit();
+  setInterval(function(){ if(!_piBusy){ piAutoCommit().then(function(){ if(PI_SUP) piLoad(); }); } }, 120000);
+}
+/* ── ?embed=1: the plant app's hidden helper ── */
+function piEmbedInit(){
+  document.body.classList.add('gf-embed');
+  window.confirm=function(){ return true; }; window.alert=function(){}; window.prompt=function(){ return null; };
+  var queue=[], working=false;
+  function reply(m){ try{ window.parent.postMessage(Object.assign({gp:'tracker'},m),'*'); }catch(e){} }
+  async function run(){
+    if(working) return; working=true;
+    while(queue.length){
+      var q=queue.shift();
+      try{ var r=await piCommit(q.item); reply({kind:'committed', id:q.item.id, rev:q.item.rev||'', ok:true, iso:r.iso}); }
+      catch(e){ reply({kind:'committed', id:q.item.id, rev:q.item.rev||'', ok:false, msg:String(e.message||e)}); }
+    }
+    working=false;
+  }
+  window.addEventListener('message', function(ev){
+    if(ev.source!==window.parent) return;
+    var m=ev.data||{}; if(m.gp!=='plant' || m.kind!=='commit' || !m.item) return;
+    if(m.code && m.code!==piCode()) { reply({kind:'committed', id:m.item.id, ok:false, msg:'access'}); return; }
+    queue.push(m); run();
+  });
+  /* tell the app when the shared settings have arrived (the page may reload itself once for them) */
+  var tries=0, t=setInterval(function(){
+    tries++;
+    var ready = window.GFS && GFS.state && GFS.state.ready && (Date.now()-GFS.state.t0>2500);
+    if(ready || tries>120){ clearInterval(t); reply({kind:'ready', ok:!!ready}); }
+  }, 300);
+}
+setTimeout(piSupInit, 1200);
 </script>
 </body>
 </html><
