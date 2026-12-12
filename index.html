@@ -20,6 +20,7 @@
 <!-- v212: Fresh Curd = Chaach curd + Lassi curd, culture costed from milk (1 pouch = 500 L); inventory worked out from the Sheet so every device agrees -->
 <!-- v213: inventory / purchase / supplier-credit handlers added to the Apps Script; CM SMP and BM SMP as separate rates and stock items -->
 <!-- v214: CM Khoya and Std Khoya use CM SMP (rate and stock) -->
+<!-- v231: Vendor 4 can be paid at fixed rates (CM/BM) or by rate chart, chosen per valid-from date in Setup. Pricing engine unchanged. -->
 <!-- v230: supervisor page wording matches the new flow; admin report of the supervisor's checking (Read Sheet tab) and an optional morning e-mail to the admin (run gfInstallDigest once in the script editor). Apps Script changed — redeploy. -->
 <!-- v229: no waiting for approval. A sheet a woman sends goes into the Sheet straight from her phone (the plant app runs this Tracker hidden, ?embed=1) and she sees her results at once; she can correct her own sheet later. If her phone could not save it, the supervisor page (?sup=1) or any Tracker left open with ?auto=1 saves it. Megha only checks: OK, or flag a mistake with a note for the woman to correct. One e-mail a day tells her sheets are in. Apps Script changed — redeploy. -->
 <!-- v228: the supervisor approves plant sheets. Open the Tracker with ?sup=1 for the supervisor page (pending list only). "Approve & save" loads that day from the Sheet, fills the sheet in, saves Milk and/or Production straight to the Sheet and marks it approved; "Send back" returns it to the woman with a note. An email goes to the supervisor when a sheet arrives (Setup: supervisor email). Apps Script changed — redeploy and allow e-mail. -->
@@ -466,7 +467,7 @@ window.GF_SHARED_CFG = {
   <div class="app-logo">GF</div>
   <div class="app-title">
     Gaavn Fresh
-    <span>PRODUCTION TRACKER v230</span>
+    <span>PRODUCTION TRACKER v231</span>
   </div>
   <div style="display:flex;flex-direction:column;align-items:flex-end;gap:2px;">
     <div style="font-family:DM Sans,system-ui,sans-serif;font-size:8px;color:rgba(255,255,255,0.4);letter-spacing:1px;text-transform:uppercase;">Entry Date</div>
@@ -2775,10 +2776,19 @@ window.GF_SHARED_CFG = {
         <div class="field"><label>Skim rate (Rs/L)</label><input class="config-input" type="number" id="vr_v3_sk" step="0.1"></div>
       </div>
 
-      <div class="divider" style="margin-top:18px;"><span>Vendor 4 — rate chart</span></div>
+      <div class="divider" style="margin-top:18px;"><span>Vendor 4 — fixed rates or rate chart</span></div>
       <div id="vr_v4_state" style="font-family:DM Sans,system-ui,sans-serif;font-size:10.5px;color:var(--muted);line-height:1.7;margin-bottom:10px;"></div>
+      <!-- v231: Vendor 4 can be paid at fixed rates or by a rate chart -->
       <div class="fg fg-2">
         <div class="field"><label>Valid from</label><input class="config-input" type="date" id="vr_v4_from"></div>
+        <div class="field"><label>How Vendor 4 is paid</label><select class="config-input" id="vr_v4_mode" onchange="this.dataset.touched='1';vrV4ModeUI()" style="width:100%;"><option value="fixed">Fixed rates (Rs/L)</option><option value="chart">Rate chart (fat / SNF)</option></select></div>
+      </div>
+      <div id="vr_v4_fixed_box" class="fg fg-2" style="margin-top:10px;">
+        <div class="field"><label>CM rate (Rs/L)</label><input class="config-input" type="number" id="vr_v4_cmr" step="0.1"></div>
+        <div class="field"><label>BM rate (Rs/L)</label><input class="config-input" type="number" id="vr_v4_bmr" step="0.1"></div>
+      </div>
+      <div id="vr_v4_chart_box">
+      <div class="fg fg-2" style="margin-top:10px;">
         <div class="field"><label>Commission over chart (Rs/L)</label><input class="config-input" type="number" id="vr_v4_comm" step="0.1"></div>
       </div>
       <div class="fg fg-2" style="margin-top:10px;">
@@ -2786,6 +2796,7 @@ window.GF_SHARED_CFG = {
           <input type="file" id="vr_v4_cm_file" accept=".xlsx" onchange="vrUploadChart('v4','cm',this)" style="background:var(--cream);border:1.5px solid var(--border);border-radius:7px;padding:8px;font-size:12px;width:100%;"></div>
         <div class="field"><label>BM rate chart (.xlsx)</label>
           <input type="file" id="vr_v4_bm_file" accept=".xlsx" onchange="vrUploadChart('v4','bm',this)" style="background:var(--cream);border:1.5px solid var(--border);border-radius:7px;padding:8px;font-size:12px;width:100%;"></div>
+      </div>
       </div>
 
       <div id="vr-pending" style="font-family:DM Sans,system-ui,sans-serif;font-size:11px;color:var(--green);margin-top:16px;line-height:1.7;"></div>
@@ -11447,10 +11458,27 @@ function vrSaveAll(){
     vrPut('v3', {from:from, mode:'fixed', bmRate:bmR, skRate:skR});
     changed.push('Vendor 3 from '+from);
   })();
-  // Vendor 4 — chart + commission
+  // Vendor 4 — v231: fixed rates OR chart + commission
   (function(){
     var from=dt('vr_v4_from'); if(!from){ problems.push('Vendor 4 needs a valid-from date'); return; }
     var cur=vrFor('v4', from);
+    var modeEl=g('vr_v4_mode'), mode=(modeEl && modeEl.value==='fixed') ? 'fixed' : 'chart';
+    if(VR_PENDING.v4.cm || VR_PENDING.v4.bm) mode='chart';
+    var curEmpty=(cur.mode!=='fixed') && !Object.keys(cur.cm||{}).length && !Object.keys(cur.bm||{}).length;
+    if(mode!==(cur.mode||'chart') && cur.from===from && !curEmpty){
+      problems.push('Vendor 4: pick the date the '+(mode==='fixed'?'fixed rate':'rate chart')+' starts — '+from+' is the start of the current '+(cur.mode==='fixed'?'fixed rates':'chart')+', and saving on it would re-price those days');
+      return;
+    }
+    if(mode==='fixed'){
+      var cmR=num('vr_v4_cmr'), bmR=num('vr_v4_bmr');
+      if(isNaN(cmR) && cur.mode==='fixed') cmR=cur.cmRate;
+      if(isNaN(bmR) && cur.mode==='fixed') bmR=cur.bmRate;
+      if(!(cmR>0) && !(bmR>0)){ problems.push('Vendor 4 needs a CM or BM fixed rate'); return; }
+      var fx={from:from, mode:'fixed'};
+      if(cmR>0) fx.cmRate=cmR; if(bmR>0) fx.bmRate=bmR;
+      vrPut('v4', fx); changed.push('Vendor 4 (fixed) from '+from);
+      return;
+    }
     var cm=VR_PENDING.v4.cm || (cur.cm||{}), bm=VR_PENDING.v4.bm || (cur.bm||{});
     var comm=num('vr_v4_comm'); if(isNaN(comm)) comm=cur.comm||0;
     vrPut('v4', {from:from, mode:'chart', comm:comm, cm:cm, bm:bm,
@@ -11461,6 +11489,8 @@ function vrSaveAll(){
   if(problems.length){ _vrStatus('✗ '+problems.join(' · '),'err'); return; }
   vrSave();
   VR_PENDING={ v1:{cm:null,bm:null,cmName:'',bmName:''}, v4:{cm:null,bm:null,cmName:'',bmName:''} };
+  (function(){ var m4=document.getElementById('vr_v4_mode'); if(m4) delete m4.dataset.touched;
+    ['vr_v4_cmr','vr_v4_bmr'].forEach(function(i){ var e=document.getElementById(i); if(e) e.value=''; }); })();
   ['vr_v1_cm_file','vr_v1_bm_file','vr_v4_cm_file','vr_v4_bm_file'].forEach(function(i){
     var el=document.getElementById(i); if(el) el.value=''; });
   vrRenderSetup();
@@ -11494,7 +11524,7 @@ function vrRenderSetup(){
     } else {
       txt='In use for '+today+': fixed rates valid from <b>'+cur.from+'</b> — '
         + (k==='v3' ? ('BM ₹'+(cur.bmRate||0)+'/L · Skim ₹'+(cur.skRate||0)+'/L')
-                    : ('CM ₹'+(cur.cmRate||0)+'/L · BM ₹'+(cur.bmRate||0)+'/L'));
+                    : ('CM '+(cur.cmRate>0?'₹'+cur.cmRate+'/L':'typed by hand')+' · BM '+(cur.bmRate>0?'₹'+cur.bmRate+'/L':'typed by hand')));
     }
     if(older>0) txt += '<br><span style="opacity:.7;">'+older+' earlier setting'+(older===1?'':'s')+' kept for older dates.</span>';
     st.innerHTML=txt;
@@ -11507,6 +11537,15 @@ function vrRenderSetup(){
   if(g('vr_v3_sk') && g('vr_v3_sk').value==='') g('vr_v3_sk').value = v3.skRate!==undefined? v3.skRate : '';
   if(g('vr_v1_comm') && g('vr_v1_comm').value==='') g('vr_v1_comm').value = v1.comm!==undefined? v1.comm : 2;
   if(g('vr_v4_comm') && g('vr_v4_comm').value==='') g('vr_v4_comm').value = v4.comm!==undefined? v4.comm : 0;
+  // v231: Vendor 4 mode + fixed boxes follow the setting in force (until you change them)
+  var m4=g('vr_v4_mode');
+  if(m4 && !m4.dataset.touched) m4.value = (v4.mode==='fixed') ? 'fixed' : 'chart';
+  if(v4.mode==='fixed'){
+    if(g('vr_v4_cmr') && g('vr_v4_cmr').value==='') g('vr_v4_cmr').value = v4.cmRate!==undefined? v4.cmRate : '';
+    if(g('vr_v4_bmr') && g('vr_v4_bmr').value==='') g('vr_v4_bmr').value = v4.bmRate!==undefined? v4.bmRate : '';
+  }
+  if(m4 && (VR_PENDING.v4.cm || VR_PENDING.v4.bm)) m4.value='chart';
+  vrV4ModeUI();
   var pend=[];
   ['v1','v4'].forEach(function(k){
     if(VR_PENDING[k].cmName) pend.push('Vendor '+k.slice(1)+' CM: '+VR_PENDING[k].cmName);
@@ -11515,6 +11554,18 @@ function vrRenderSetup(){
   var pe=g('vr-pending');
   if(pe) pe.innerHTML = pend.length
     ? '<b>Ready to save:</b> '+pend.join(' · ')+' — press Save rates.' : '';
+}
+// v231: show the fixed-rate boxes or the chart boxes for Vendor 4
+function vrV4ModeUI(){
+  var m=document.getElementById('vr_v4_mode'); if(!m) return;
+  var fx=document.getElementById('vr_v4_fixed_box'), ch=document.getElementById('vr_v4_chart_box');
+  if(fx) fx.style.display = m.value==='fixed' ? '' : 'none';
+  if(ch) ch.style.display = m.value==='fixed' ? 'none' : '';
+  // switching the method starts a NEW setting: move "valid from" off the current setting's start date
+  if(m.dataset.touched){
+    var fr=document.getElementById('vr_v4_from'), cur=vrFor('v4', vrDate());
+    if(fr && cur && m.value!==(cur.mode||'chart') && fr.value===cur.from) fr.value=vrDate();
+  }
 }
 // ── optional: keep every device on the same rates through the Sheet ─────────
 /* v199: rates now travel with the shared settings (Settings tab) the moment
